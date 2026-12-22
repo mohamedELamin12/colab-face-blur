@@ -195,7 +195,8 @@ def blur_faces(
         ix2, iy2 = min(width, int(np.ceil(x2))), min(height, int(np.ceil(y2)))
         if ix2 - ix1 < 1 or iy2 - iy1 < 1:
             continue
-        region = arr[iy1:iy2, ix1:ix2]
+        # Preserve earlier obscuring where face boxes overlap.
+        region = out[iy1:iy2, ix1:ix2]
         short_side = min(region.shape[0], region.shape[1])
         if mode == "blur":
             radius = max(int(min_blur), int(round(short_side * float(strength))))
