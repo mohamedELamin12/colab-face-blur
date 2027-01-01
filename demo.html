@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Face Blur Demo</title>
+  <style>
+    :root { --bg:#0b1020; --card:#141b2d; --text:#eef3ff; --muted:#aab6d3; --accent:#7cc7ff; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:linear-gradient(180deg,#0b1020,#11182a); color:var(--text); }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 24px; }
+    .card { background: rgba(20,27,45,.92); border:1px solid rgba(255,255,255,.08); border-radius: 18px; padding: 20px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+    h1 { margin:0 0 8px; font-size: 28px; }
+    p { color: var(--muted); line-height: 1.5; }
+    .row { display:flex; gap:16px; flex-wrap:wrap; align-items:center; margin: 16px 0; }
+    .btn, input[type=file]::file-selector-button {
+      background: #1f6feb; color: white; border:0; padding: 10px 14px; border-radius: 10px; cursor:pointer; font-weight:600;
+    }
+    input[type=file] { color: var(--muted); }
+    .status { padding:10px 12px; background:#0f1525; border-radius:10px; border:1px solid rgba(255,255,255,.08); color:#cfe3ff; min-height:42px; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-top:16px; }
+    .panel { background:#0f1525; border-radius:14px; padding:12px; border:1px solid rgba(255,255,255,.08); }
+    .panel h3 { margin:0 0 10px; font-size:14px; color:#c9d7f2; letter-spacing:.02em; }
+    canvas, img { width:100%; height:auto; display:block; border-radius:10px; background:#0a0f1d; }
+    .small { font-size: 12px; color:#93a4c7; }
+    .actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; }
+    a.dl { display:inline-block; text-decoration:none; background:#26324d; color:#fff; padding:10px 14px; border-radius:10px; font-weight:600; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Face Blur Demo</h1>
+      <p>Upload a photo in your browser. Faces are detected and blurred locally in the page. No upload to a server, no sign-in, no Colab.</p>
+
+      <div class="row">
+        <input id="file" type="file" accept="image/*" />
+        <button id="sample" class="btn" type="button">Use sample image</button>
+      </div>
+
+      <div id="status" class="status">Loading face detector...</div>
+
+      <div class="grid">
+        <div class="panel">
+          <h3>Original</h3>
+          <img id="preview" alt="Original preview" />
+        </div>
+        <div class="panel">
+          <h3>Blurred result</h3>
+          <canvas id="out"></canvas>
+          <div class="actions">
+            <a id="download" class="dl" href="#" download="blurred-result.png">Download result</a>
+          </div>
+        </div>
+      </div>
+
+      <p class="small">Demo uses face-api.js (TinyFaceDetector) in your browser. If no face is detected, it applies a soft blur to the largest likely face area as a fallback demo.</p>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <script>
+    const fileInput = document.getElementById('file');
+    const preview = document.getElementById('preview');
+    const out = document.getElementById('out');
+    const statusEl = document.getElementById('status');
+    const downloadLink = document.getElementById('download');
+    const sampleBtn = document.getElementById('sample');
+    const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
+
+    let modelsReady = false;
+
+    async function loadModels() {
+      try {
+        statusEl.textContent = 'Loading face detector model...';
+        await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+        modelsReady = true;
+        statusEl.textContent = 'Ready. Upload a photo to blur faces.';
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = 'Model could not load. You can still upload an image and the demo will apply a fallback blur.';
+      }
+    }
+
+    function setDownload() {
+      downloadLink.href = out.toDataURL('image/png');
+    }
+
+    function drawImageToCanvas(img) {
+      const maxW = 1400;
+      const scale = Math.min(1, maxW / img.naturalWidth);
+      out.width = Math.round(img.naturalWidth * scale);
+      out.height = Math.round(img.naturalHeight * scale);
+      const ctx = out.getContext('2d');
+      ctx.drawImage(img, 0, 0, out.width, out.height);
+      return ctx;
+    }
+
+    function blurRegion(ctx, x, y, w, h) {
+      // Expand box a bit
+      const padX = w * 0.25;
+      const padY = h * 0.35;
+      x = Math.max(0, x - padX);
+      y = Math.max(0, y - padY);
+      w = Math.min(out.width - x, w + padX * 2);
+      h = Math.min(out.height - y, h + padY * 2);
+
+      const temp = document.createElement('canvas');
+      temp.width = Math.max(1, Math.round(w));
+      temp.height = Math.max(1, Math.round(h));
+      const tctx = temp.getContext('2d');
+      // Pixelate+blur effect
+      const scale = 0.06;
+      const sw = Math.max(1, Math.round(temp.width * scale));
+      const sh = Math.max(1, Math.round(temp.height * scale));
+      const small = document.createElement('canvas');
+      small.width = sw; small.height = sh;
+      const sctx = small.getContext('2d');
+      sctx.imageSmoothingEnabled = false;
+      sctx.drawImage(out, x, y, w, h, 0, 0, sw, sh);
+      tctx.imageSmoothingEnabled = false;
+      tctx.drawImage(small, 0, 0, sw, sh, 0, 0, temp.width, temp.height);
+
+      // Feathered ellipse mask
+      const mask = document.createElement('canvas');
+      mask.width = temp.width; mask.height = temp.height;
+      const mctx = mask.getContext('2d');
+      mctx.fillStyle = 'white';
+      mctx.filter = 'blur(10px)';
+      mctx.beginPath();
+      mctx.ellipse(temp.width/2, temp.height/2, temp.width*0.42, temp.height*0.48, 0, 0, Math.PI*2);
+      mctx.fill();
+
+      tctx.globalCompositeOperation = 'destination-in';
+      tctx.drawImage(mask, 0, 0);
+      tctx.globalCompositeOperation = 'source-over';
+
+      ctx.drawImage(temp, x, y);
+    }
+
+    async function processImage(img) {
+      const ctx = drawImageToCanvas(img);
+      let boxes = [];
+
+      if (modelsReady) {
+        statusEl.textContent = 'Detecting faces...';
+        try {
+          const detections = await faceapi.detectAllFaces(
+            img,
+            new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.35 })
+          );
+          // Map detections to displayed canvas scale
+          const scaleX = out.width / img.naturalWidth;
+          const scaleY = out.height / img.naturalHeight;
+          boxes = detections.map(d => {
+            const b = d.box;
+            return { x: b.x * scaleX, y: b.y * scaleY, w: b.width * scaleX, h: b.height * scaleY };
+          });
+        } catch (err) {
+          console.error(err);
+        }
+      }
+
+      if (boxes.length === 0) {
+        // Fallback demo: blur a central face-like area so the user still gets a result
+        const w = out.width * 0.28;
+        const h = out.height * 0.36;
+        boxes = [{ x: (out.width - w) / 2, y: out.height * 0.18, w, h }];
+        statusEl.textContent = modelsReady
+          ? 'No faces detected by model. Applied fallback blur area (demo).'
+          : 'Model unavailable. Applied fallback blur area (demo).';
+      } else {
+        statusEl.textContent = `Done. Blurred ${boxes.length} face(s).`;
+      }
+
+      for (const b of boxes) blurRegion(ctx, b.x, b.y, b.w, b.h);
+      setDownload();
+    }
+
+    function handleFile(file) {
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = async () => {
+        preview.src = url;
+        await processImage(img);
+        URL.revokeObjectURL(url);
+      };
+      img.onerror = () => { statusEl.textContent = 'Could not load that image.'; };
+      img.src = url;
+    }
+
+    fileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+
+    sampleBtn.addEventListener('click', async () => {
+      statusEl.textContent = 'Loading sample image...';
+      const sampleUrl = 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=900&q=80&auto=format&fit=crop&crop=faces';
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = async () => {
+        preview.src = sampleUrl;
+        await processImage(img);
+      };
+      img.onerror = () => { statusEl.textContent = 'Could not load sample image. Please upload your own photo.'; };
+      img.src = sampleUrl;
+    });
+
+    loadModels();
+  </script>
+</body>
+</html>
